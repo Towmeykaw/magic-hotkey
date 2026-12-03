@@ -32,6 +32,9 @@
     "active": true,
     "targets": ["msi", "dmg", "app"],
     "createUpdaterArtifacts": true,
+    "macOS": {
+      "signingIdentity": "-"
+    },
     "windows": {
       "wix": {
         "fragmentPaths": ["windows/mh-path.wxs"],
