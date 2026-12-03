@@ -46,6 +46,8 @@ qrcode = { version = "0.14", default-features = false, features = ["image"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 aho-corasick = "1"
 arboard = "3"
+rookie = "0.5"
+ureq = "3"
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
