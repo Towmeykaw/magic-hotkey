@@ -42,7 +42,11 @@ struct SavedRefresh {
 
 type BrowserFn = fn(Option<Vec<String>>) -> rookie::Result<Vec<Cookie>>;
 
-/// Browsers to search, most common first.
+/// Browsers searched only when named: reading Safari's cookies needs Full Disk Access,
+/// and trying it anyway makes macOS show a privacy prompt.
+const OPT_IN_BROWSERS: &[&str] = &["safari"];
+
+/// All supported browsers, most common first.
 fn browsers() -> Vec<(&'static str, BrowserFn)> {
     #[allow(unused_mut)]
     let mut list: Vec<(&'static str, BrowserFn)> = vec![
@@ -98,12 +102,49 @@ fn cookie_applies(cookie_domain: &str, host: &str) -> bool {
     !d.is_empty() && (host == d || host.ends_with(&format!(".{}", d)))
 }
 
-/// Returns the cookies that `host` gets, plus a message per browser that couldn't be read.
+/// Whether a browser's read error means the OS refused access, rather than e.g. the
+/// browser not being installed.
+fn is_permission_error(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    ["operation not permitted", "authorization denied", "unable to open database file", "full disk access", "permission denied"]
+        .iter()
+        .any(|p| m.contains(p))
+}
+
+fn permission_hint() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macOS blocked reading its cookies. Give Magic Hotkey (or, for mh, your terminal app) Full Disk Access in System Settings → Privacy & Security, then restart it"
+    } else {
+        "the system blocked reading its cookies"
+    }
+}
+
+/// A browser that couldn't be read, and why.
+struct ReadError {
+    browser: &'static str,
+    message: String,
+}
+
+impl ReadError {
+    fn is_permission(&self) -> bool {
+        is_permission_error(&self.message)
+    }
+
+    fn describe(&self) -> String {
+        if self.is_permission() {
+            format!("{}: {} ({})", browser_label(self.browser), permission_hint(), self.message.lines().next().unwrap_or(""))
+        } else {
+            format!("{}: {}", browser_label(self.browser), self.message)
+        }
+    }
+}
+
+/// Returns the cookies that `host` gets, plus the browsers that couldn't be read.
 /// Browsers that aren't installed fail too, so callers report those only when one was named.
-fn read_cookies(host: &str, browser: Option<&str>) -> Result<(Vec<(&'static str, Cookie)>, Vec<String>), String> {
+fn read_cookies(host: &str, browser: Option<&str>) -> Result<(Vec<(&'static str, Cookie)>, Vec<ReadError>), String> {
     let all = browsers();
     let selected: Vec<_> = match browser {
-        None => all,
+        None => all.into_iter().filter(|(name, _)| !OPT_IN_BROWSERS.contains(name)).collect(),
         Some(b) => {
             let b = b.to_ascii_lowercase();
             let found: Vec<_> = all.into_iter().filter(|(name, _)| *name == b).collect();
@@ -132,7 +173,7 @@ fn read_cookies(host: &str, browser: Option<&str>) -> Result<(Vec<(&'static str,
                     .filter(|c| cookie_applies(&c.domain, host))
                     .map(|c| (name, c)),
             ),
-            Err(e) => errors.push(format!("{}: {}", browser_label(name), e)),
+            Err(e) => errors.push(ReadError { browser: name, message: e.to_string() }),
         }
     }
     Ok((out, errors))
@@ -314,7 +355,14 @@ pub fn get(host: &str, browser: Option<&str>, kind: Kind, fresh: bool) -> Result
     let now = secrets::now();
     let (cookies, read_errors) = read_cookies(&host, browser)?;
     let sessions = cognito_sessions(&cookies);
-    let mut problems = if browser.is_some() { read_errors } else { Vec::new() };
+    // A named browser's errors always matter; otherwise only permission errors do,
+    // since every browser that isn't installed fails too.
+    let blocked = read_errors.iter().any(ReadError::is_permission);
+    let mut problems: Vec<String> = read_errors
+        .iter()
+        .filter(|e| browser.is_some() || e.is_permission())
+        .map(ReadError::describe)
+        .collect();
 
     // 1. A Cognito token cookie that is still valid, the one that lasts longest.
     if let Some((s, t)) = sessions
@@ -378,6 +426,8 @@ pub fn get(host: &str, browser: Option<&str>, kind: Kind, fresh: bool) -> Result
 
     let mut msg = if fresh && sessions.is_empty() && secrets::get(&name).is_err() {
         format!("--fresh needs a Cognito session for {} in a browser, or a refresh token saved with --remember", host)
+    } else if cookies.is_empty() && blocked {
+        format!("could not read the login cookies for {}", host)
     } else if cookies.is_empty() {
         format!("no login cookies for {} in {}; log in there first", host, browser.unwrap_or("any browser"))
     } else {
@@ -490,6 +540,20 @@ mod tests {
         assert_eq!(sessions[0].id_token.as_deref(), Some(id.as_str()));
         assert_eq!(sessions[0].refresh_token.as_deref(), Some("r1"));
         assert_eq!(sessions[1].refresh_token.as_deref(), Some("r2"));
+    }
+
+    #[test]
+    fn tells_permission_errors_apart() {
+        assert!(is_permission_error("unable to open database file: file:///Users/x/Cookies?mode=ro"));
+        assert!(is_permission_error("Failed to open .../Cookies.binarycookies\nMake sure you have full disk access"));
+        assert!(is_permission_error("Operation not permitted (os error 1)"));
+        assert!(!is_permission_error("Can't find cookies file"));
+    }
+
+    #[test]
+    fn safari_is_opt_in() {
+        assert!(OPT_IN_BROWSERS.contains(&"safari"));
+        assert!(OPT_IN_BROWSERS.iter().all(|b| !b.is_empty()));
     }
 
     #[test]

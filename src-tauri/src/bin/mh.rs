@@ -202,7 +202,7 @@ enum Commands {
         /// Site host or URL, e.g. app.example.com
         host: String,
         /// Only look in this browser (chrome, arc, brave, edge, vivaldi, chromium, opera,
-        /// firefox, zen, librewolf, safari)
+        /// firefox, zen, librewolf, safari). Safari is only searched when named here
         #[arg(short, long)]
         browser: Option<String>,
         /// Return the Cognito access token instead of the ID token

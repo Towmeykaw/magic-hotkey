@@ -320,14 +320,14 @@ In the palette, add a pipeline with the **Login Token (browser)** action and the
 
 `mh` takes the first of these that works:
 
-1. **A cookie that holds a valid JWT**, in any installed browser: Chrome, Arc, Brave, Edge, Vivaldi, Chromium, Opera, Firefox, Zen, LibreWolf and Safari. For sites that use AWS Cognito through Amplify's cookie storage, it picks the ID token.
+1. **A cookie that holds a valid JWT**, in any installed browser: Chrome, Arc, Brave, Edge, Vivaldi, Chromium, Opera, Firefox, Zen and LibreWolf. Safari is searched only when you name it (`--browser safari`, or `app.example.com safari` as the step key). For sites that use AWS Cognito through Amplify's cookie storage, it picks the ID token.
 2. **A Cognito refresh**: when the token has expired, it sends the refresh token cookie to Cognito and gets a new one, so the browser only has to be signed in, not open.
 3. **A refresh token saved with `--remember`**, kept in the keychain as `token:<host>`. Then it works without any browser until the refresh token expires (30 days by default in Cognito).
 
 Notes:
 
 - On macOS, the first read of a Chromium browser's cookies asks for keychain access to its "Safe Storage" key. Choose **Always Allow**.
-- Safari's cookies need Full Disk Access for the app or terminal that runs `mh`.
+- If macOS blocks reading a browser's cookies, the error says so. Give Magic Hotkey (or, for `mh`, your terminal app) Full Disk Access in **System Settings → Privacy & Security**, then restart it. Safari always needs this.
 - On Windows, Chrome 130+ encrypts cookies with app-bound encryption, which only an administrator can decrypt. Firefox and the saved refresh token work without that.
 - Sites that keep their token in `localStorage` instead of a cookie aren't supported.
 - The Cognito refresh works for app clients without a client secret, which is how browser apps are set up.
