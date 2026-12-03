@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use magic_hotkey_lib::{commands, load_commands, mask::Masker, run_action, secrets};
+use magic_hotkey_lib::{commands, load_commands, mask::Masker, run_action, secrets, token};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -47,7 +47,11 @@ const EXAMPLES: &str = "\x1b[1mExamples:\x1b[0m
   mh secret list
   mh exec -e GH_TOKEN=github_pat -- gh api /user
   mh exec -e T=api_token -- sh -c 'curl -H \"Authorization: Bearer $T\" https://example.com'
-  mh exec --env-file .mhenv -- npm start";
+  mh exec --env-file .mhenv -- npm start
+  mh exec -e T=@app.example.com -- sh -c 'curl -H \"Authorization: Bearer $T\" https://app.example.com/api/me'
+  mh token app.example.com | pbcopy
+  mh token app.example.com --browser firefox -v
+  mh token app.example.com --remember";
 
 #[derive(Subcommand)]
 enum Commands {
@@ -174,7 +178,7 @@ enum Commands {
 
     /// Run a command with secrets as env vars; their values are masked in its output
     Exec {
-        /// Inject a secret as an env var: VAR=secret_name (repeatable)
+        /// Inject a secret as an env var: VAR=secret_name, or a site's login token: VAR=@host (repeatable)
         #[arg(short = 'e', long = "env", value_name = "VAR=SECRET")]
         env: Vec<String>,
         /// File with one VAR=secret_name per line (# starts a comment)
@@ -186,6 +190,34 @@ enum Commands {
         /// Command and its arguments, after --
         #[arg(last = true, required = true, value_name = "COMMAND")]
         command: Vec<String>,
+    },
+
+    /// Print a site's current login token (JWT), read from your browser's cookies
+    ///
+    /// Searches every installed browser for a cookie with a valid JWT. For AWS Cognito
+    /// (Amplify) sites an expired token is renewed with the refresh token cookie, or with
+    /// one saved earlier by --remember, so it works without the browser for weeks.
+    #[command(alias = "t")]
+    Token {
+        /// Site host or URL, e.g. app.example.com
+        host: String,
+        /// Only look in this browser (chrome, arc, brave, edge, vivaldi, chromium, opera,
+        /// firefox, zen, librewolf, safari)
+        #[arg(short, long)]
+        browser: Option<String>,
+        /// Return the Cognito access token instead of the ID token
+        #[arg(long)]
+        access: bool,
+        /// Always get a new token from Cognito, valid for its full lifetime
+        #[arg(long)]
+        fresh: bool,
+        /// Save the browser's Cognito refresh token in the keychain (as token:<host>) so
+        /// later runs work after the browser session is gone; prints nothing
+        #[arg(long)]
+        remember: bool,
+        /// Say on stderr where the token came from
+        #[arg(short, long)]
+        verbose: bool,
     },
 
     /// List all saved pipelines
@@ -344,8 +376,13 @@ fn exec(env: Vec<String>, env_file: Option<PathBuf>, no_mask: bool, command: Vec
             .split_once('=')
             .map(|(v, n)| (v.trim(), n.trim()))
             .filter(|(v, n)| !v.is_empty() && !n.is_empty())
-            .ok_or_else(|| format!("expected VAR=secret_name, got '{}'", spec))?;
-        let value = secrets::get(name)?;
+            .ok_or_else(|| format!("expected VAR=secret_name or VAR=@host, got '{}'", spec))?;
+        let value = match name.strip_prefix('@') {
+            Some(host) => token::get(host, None, token::Kind::Id, false)
+                .map_err(|e| format!("no token for {}: {}", host, e))?
+                .value,
+            None => secrets::get(name)?,
+        };
         vars.push((var.to_string(), value.clone()));
         named.push((name.to_string(), value));
     }
@@ -684,6 +721,21 @@ fn main() {
                 Ok(code) => std::process::exit(code),
                 Err(e) => fail(e),
             }
+        }
+
+        Commands::Token { host, browser, access, fresh, remember, verbose } => {
+            secrets::sweep_expired().ok();
+            if remember {
+                let name = token::remember(&host, browser.as_deref()).unwrap_or_else(|e| fail(e));
+                eprintln!("refresh token saved in the keychain as '{}'", name);
+                return;
+            }
+            let kind = if access { token::Kind::Access } else { token::Kind::Id };
+            let t = token::get(&host, browser.as_deref(), kind, fresh).unwrap_or_else(|e| fail(e));
+            if verbose {
+                eprintln!("token: {}", t.source);
+            }
+            print!("{}", t.value);
         }
 
         Commands::List => {

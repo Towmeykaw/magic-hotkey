@@ -52,6 +52,7 @@ Single-step pipelines work like simple commands. Multi-step pipelines unlock pow
 | `snippet` | Text template with `{{variable}}` placeholders — prompts for each value |
 | `lorem_ipsum` | Generate placeholder text (key: `"50 words"`, `"3 sentences"`, `"2 paragraphs"`) |
 | `roll` | Roll dice — NdM±K notation (key: `1d20`, `3d6+2`, `4d6-1`). Leave key blank to prompt at runtime. |
+| `token` | A site's current login token (JWT), read from your browser's cookies (key: host, e.g. `app.example.com`; add a browser name to pick one, e.g. `app.example.com firefox`). See [Login Tokens](#login-tokens) |
 | `password` | Generate a secure password (key: `20`, `32 alphanum`, `16 hex`, `12 numeric`, `24 letters`; blank = 20 mixed) |
 
 **Transformers** (transform input, can be chained):
@@ -96,7 +97,7 @@ When a transformer is the first step, it reads from your clipboard.
 - Secrets are stored in the **OS keychain**, never in config files
 - Sensitive values are only passed through the clipboard, not logged or persisted
 - `mh exec` gives secrets to a command without showing them, and masks them in its output (see [CLI](#cli-mh))
-- No telemetry, no network calls
+- No telemetry. The only network call is the `token` action asking AWS Cognito for a new login token (see [Login Tokens](#login-tokens))
 
 ## Install
 
@@ -269,6 +270,10 @@ mh secret list            # names only, never values
 # Run a command with secrets, without revealing them
 mh exec -e GH_TOKEN=github_pat -- gh api /user
 
+# A site's login token, straight from your browser
+mh token app.example.com | pbcopy
+mh exec -e T=@app.example.com -- sh -c 'curl -H "Authorization: Bearer $T" https://app.example.com/api/me'
+
 # List all pipelines
 mh list
 ```
@@ -296,6 +301,36 @@ mh exec --env-file .mhenv -- npm start
 - A `.mhenv` file contains only `VAR=secret_name` lines, so it's safe to commit.
 - `--no-mask` sends output straight to the terminal (useful for interactive programs).
 - Masking prevents accidental leaks. It isn't a sandbox: a command that changes the value in some other way (reverses it, for example) can still reveal it.
+
+### Login Tokens
+
+Instead of opening DevTools and copying the `Authorization` header from the Network tab, ask `mh` for the token:
+
+```bash
+mh token app.example.com            # print it (pipe to pbcopy / clip)
+mh token app.example.com -v         # also say where it came from, on stderr
+mh token app.example.com --browser firefox
+mh token app.example.com --fresh    # always get a new token, valid for its full lifetime
+mh token app.example.com --access   # the Cognito access token instead of the ID token
+mh token app.example.com --remember # save the refresh token in the keychain
+mh exec -e T=@app.example.com -- <command>   # pass it to a command, masked
+```
+
+In the palette, add a pipeline with the **Login Token (browser)** action and the host as its key.
+
+`mh` takes the first of these that works:
+
+1. **A cookie that holds a valid JWT**, in any installed browser: Chrome, Arc, Brave, Edge, Vivaldi, Chromium, Opera, Firefox, Zen, LibreWolf and Safari. For sites that use AWS Cognito through Amplify's cookie storage, it picks the ID token.
+2. **A Cognito refresh**: when the token has expired, it sends the refresh token cookie to Cognito and gets a new one, so the browser only has to be signed in, not open.
+3. **A refresh token saved with `--remember`**, kept in the keychain as `token:<host>`. Then it works without any browser until the refresh token expires (30 days by default in Cognito).
+
+Notes:
+
+- On macOS, the first read of a Chromium browser's cookies asks for keychain access to its "Safe Storage" key. Choose **Always Allow**.
+- Safari's cookies need Full Disk Access for the app or terminal that runs `mh`.
+- On Windows, Chrome 130+ encrypts cookies with app-bound encryption, which only an administrator can decrypt. Firefox and the saved refresh token work without that.
+- Sites that keep their token in `localStorage` instead of a cookie aren't supported.
+- The Cognito refresh works for app clients without a client secret, which is how browser apps are set up.
 
 ### Temporary Secrets
 

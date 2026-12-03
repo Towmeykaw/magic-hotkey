@@ -17,6 +17,7 @@ use tauri_plugin_updater::UpdaterExt;
 pub mod commands;
 pub mod mask;
 pub mod secrets;
+pub mod token;
 
 pub const SERVICE_NAME: &str = "magic-hotkey";
 
@@ -201,7 +202,7 @@ pub fn load_commands() -> Vec<CommandDef> {
 // ── Pipeline execution ──────────────────────────────────────────────
 
 pub fn is_generator(action: &str) -> bool {
-    matches!(action, "generate_guid" | "secret" | "timestamp_iso" | "timestamp_unix" | "timestamp_utc" | "snippet" | "lorem_ipsum" | "roll" | "password")
+    matches!(action, "generate_guid" | "secret" | "timestamp_iso" | "timestamp_unix" | "timestamp_utc" | "snippet" | "lorem_ipsum" | "roll" | "password" | "token")
 }
 
 pub fn run_action(action: &str, input: &str, key: Option<&str>) -> Result<String, String> {
@@ -215,6 +216,11 @@ pub fn run_action(action: &str, input: &str, key: Option<&str>) -> Result<String
         "secret" => {
             let k = key.ok_or("Missing key for secret action")?;
             secrets::get(k)
+        }
+        "token" => {
+            let k = key.ok_or("Missing host for token action (e.g. app.example.com)")?;
+            let (host, browser) = token::parse_step_key(k);
+            token::get(&host, browser.as_deref(), token::Kind::Id, false).map(|t| t.value)
         }
         "lorem_ipsum" => {
             // key holds the count spec (e.g. "5 words", "3 paragraphs")
@@ -377,7 +383,7 @@ fn maybe_auto_paste() {
 }
 
 fn reads_secret(steps: &[PipelineStep]) -> bool {
-    steps.iter().any(|s| s.action == "secret")
+    steps.iter().any(|s| s.action == "secret" || s.action == "token")
 }
 
 fn can_auto_run(steps: &[PipelineStep]) -> bool {

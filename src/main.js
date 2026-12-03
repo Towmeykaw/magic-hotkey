@@ -9,6 +9,7 @@ const ACTIONS = [
   { value: "timestamp_unix", label: "Timestamp (Unix)", type: "generator" },
   { value: "timestamp_utc",  label: "Timestamp (UTC)", type: "generator" },
   { value: "secret",        label: "Secret (keychain)", type: "generator", hasKey: true },
+  { value: "token",         label: "Login Token (browser)", type: "generator", hasKey: true, keyPlaceholder: "site host, e.g. app.example.com (add a browser name to pick one)" },
   { value: "unix_to_date",  label: "Unix → Date", type: "transformer" },
   { value: "date_to_unix",  label: "Date → Unix", type: "transformer" },
   { value: "format_json",   label: "Format JSON", type: "transformer" },
@@ -587,8 +588,8 @@ async function saveCommand() {
   });
 
   const trigger = cmdTriggerInput.value.trim() || null;
-  if (trigger && steps.some(s => s.action === "secret")) {
-    showToast("Auto-trigger can't run a pipeline that reads a secret", true);
+  if (trigger && steps.some(s => s.action === "secret" || s.action === "token")) {
+    showToast("Auto-trigger can't run a pipeline that reads a secret or token", true);
     return;
   }
   const hotkey = editingCmdHotkey || null;

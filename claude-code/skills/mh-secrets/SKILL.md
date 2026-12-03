@@ -25,6 +25,7 @@ mh exec --env-file .mhenv -- npm start
 ```
 
 - `-e VAR=secret_name` puts the secret in the command's environment as `VAR`. Repeat it for several.
+- `-e VAR=@host` puts the user's current login token for that site in `VAR`, read from their browser's cookies (or refreshed through AWS Cognito). Use it to call a web app's API as the user, e.g. `mh exec -e T=@app.example.com -- sh -c 'curl -sS -H "Authorization: Bearer $T" https://app.example.com/api/me'`. If it fails with "no login cookies", ask the user to log in to the site in their browser.
 - When the command needs the value in an argument, run it through `sh -c '...'` with **single quotes**, so `$VAR` is expanded inside the command and not by the outer shell (which doesn't have it).
 - `.mhenv` holds `VAR=secret_name` lines (names only, safe to commit).
 - In the output, a secret shows up as `<masked:NAME>`. Its URL-encoded, hex and base64 forms are masked too, including inside a base64 Basic-auth header.
@@ -33,11 +34,12 @@ mh exec --env-file .mhenv -- npm start
 ## Never
 
 - `mh secret get`: it prints the value.
+- `mh token`: it prints the login token. (`mh token <host> --remember` is fine: it prints nothing.)
 - `mh exec --no-mask`: it turns masking off.
-- `mh run` on a pipeline that has a `secret` step: it prints the result.
+- `mh run` on a pipeline that has a `secret` or `token` step: it prints the result.
 - Anything that disguises a value so masking can't recognise it, such as reversing it, slicing it, hashing it or encrypting it, or writing it to a file you then read.
 
-A hook refuses the first three. Treat a refusal as a reason to switch to `mh exec`, not to find another route.
+A hook refuses the first four. Treat a refusal as a reason to switch to `mh exec`, not to find another route.
 
 ## When the secret isn't stored yet
 
